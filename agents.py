@@ -140,7 +140,20 @@ class BestPlan:
         self.policy = np.zeros((HOURS, SIZE, SIZE), dtype=int)
 
     def solve(self, bay):
-        raise NotImplementedError("Task 5")
+        for t in range(HOURS - 1, -1, -1):              # from 17:00 back to 6:00
+            for x in range(SIZE):
+                for y in range(SIZE):
+                    best_value, best_action = -np.inf, 0
+                    for a in range(N_ACTIONS):          # try all 5 actions
+                        (nt, nx, ny), reward, done = bay.model((t, x, y), a)
+                        if done:                        # last hour: no future
+                            v = reward
+                        else:                           # catch now + best value one hour later
+                            v = reward + self.value[nt, nx, ny]
+                        if v > best_value:
+                            best_value, best_action = v, a
+                    self.value[t, x, y] = best_value
+                    self.policy[t, x, y] = best_action
 
     def act(self, state):
         """Best action for state (hour, x, y)."""
