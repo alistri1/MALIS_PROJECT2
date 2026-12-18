@@ -167,34 +167,46 @@ class BestPlan:
 
 
 class QLearningAgent(LearningAgent):
-    """Task 8: Q-learning.
+    """Task 8: Q-learning (off-policy), with epsilon-greedy exploration.
 
-    Note: np.argmax returns the first of several equal values. When actions
-    are tied (for instance, a table full of zeros), it always picks action 0.
+    Memory: a table Q[hour, x, y, action], the estimated catch from that state
+    until night if the action is taken now.
+
+    Choice: with probability epsilon a random action, otherwise an action with
+    the highest Q (ties broken at random).
+
+    Parameters
+    ----------
+    alpha : float
+        Step size of each update.
+    epsilon : float
+        Exploration probability (its value on the first day if it decreases).
+    initial_value : float
+        Starting value of every Q (50 kg is optimistic).
+    gamma : float
+        Discount factor (1.0: no discount).
+    seed : int or None
+        Seed of the agent's random generator.
+    epsilon_decay : float or None
+        None: epsilon stays fixed. Otherwise, on day d the exploration
+        probability is epsilon / (1 + d / epsilon_decay) (Task 12).
+
+    Note: greedy() uses np.argmax, which returns the first of several equal
+    values (action 0 for a state that was never updated).
 
     Note: without discount (gamma = 1), Q(state, action) estimates the catch
     from that state until night, not the catch of a single hour.
-
-    Describe here what the agent keeps in memory, how it chooses, and what each
-    parameter means. Add the parameters you need (call super().__init__ first).
-    """
-
-    """Tabular Q-learning with epsilon-greedy exploration.
-
-    alpha controls the update size,
-    epsilon the exploration probability,
-    initial_value the initial Q estimates,
-    and gamma the discount factor.
     """
 
     def __init__(self, alpha=0.1, epsilon=0.1,
                  initial_value=50.0, gamma=1.0,
-                 seed=None):
+                 seed=None, epsilon_decay=None):
 
         super().__init__(gamma=gamma, seed=seed)
 
         self.alpha = alpha
         self.epsilon = epsilon
+        self.epsilon_decay = epsilon_decay
 
         self.Q = np.full(
             (HOURS, SIZE, SIZE, N_ACTIONS),
@@ -202,10 +214,16 @@ class QLearningAgent(LearningAgent):
             dtype=float
         )
 
+    def current_epsilon(self):
+        """Exploration probability of the current day."""
+        if self.epsilon_decay is None:
+            return self.epsilon
+        return self.epsilon / (1 + self.day / self.epsilon_decay)
+
     def choose(self, state):
 
         # Exploration
-        if self.rng.random() < self.epsilon:
+        if self.rng.random() < self.current_epsilon():
             return int(self.rng.integers(N_ACTIONS))
 
         # Exploitation with random tie-breaking
@@ -243,3 +261,53 @@ class QLearningAgent(LearningAgent):
 
 # Tasks 11 and 12 (optional): add your SARSA agent below, as a subclass of LearningAgent
 # (or of your QLearningAgent, if you want to reuse its code).
+
+
+class SarsaAgent(QLearningAgent):
+    """Tasks 11 and 12: SARSA (on-policy).
+
+    Same table, exploration and parameters as QLearningAgent. Only the target
+    of the update differs: it uses Q(next_state, next_action), the action the
+    boat will really take next (possibly an exploratory one), instead of the
+    best action of next_state. The learned values therefore include the risk
+    of exploring, for instance next to rocks.
+    """
+
+    def __init__(self, alpha=0.1, epsilon=0.1,
+                 initial_value=50.0, gamma=1.0,
+                 seed=None, epsilon_decay=None):
+        super().__init__(gamma=gamma, seed=seed)
+        self.alpha = alpha
+        self.epsilon = epsilon
+        self.epsilon_decay = epsilon_decay
+        self.Q = np.full((HOURS, SIZE, SIZE, N_ACTIONS), initial_value, dtype=float)
+
+    def current_epsilon(self):
+        if self.epsilon_decay is None:
+            return self.epsilon
+        return self.epsilon / (1 + self.day / self.epsilon_decay)
+
+    def choose(self, state):
+        if self.rng.random() < self.current_epsilon():
+            return int(self.rng.integers(N_ACTIONS))
+        values = self.Q[state]
+        best_actions = np.flatnonzero(values == values.max())
+        return int(self.rng.choice(best_actions))
+
+    def update(self, state, action, reward, next_state, next_action, done):
+        t, x, y = state
+        old_q = self.Q[t, x, y, action]
+        target = reward if done else reward + self.gamma * np.max(self.Q[next_state])
+        self.Q[t, x, y, action] = old_q + self.alpha * (target - old_q)
+
+    def greedy(self, state):
+        return int(np.argmax(self.Q[state]))
+
+    def update(self, state, action, reward,
+               next_state, next_action, done):
+
+        target = reward
+        if not done:    # the end of the day has no value
+            target += self.gamma * self.Q[(*next_state, next_action)]
+
+        self.Q[(*state, action)] += self.alpha * (target - self.Q[(*state, action)])
